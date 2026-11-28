@@ -1,6 +1,6 @@
 Arch My Set — Minimal
-
-1. Connect Wi-Fi
+1. Install Arch
+Connect Wi-Fi
 iwctl
 device list
 station wlan0 scan
@@ -11,38 +11,37 @@ exit
 ip a
 ping -c 3 archlinux.org
 
-2. Partition disk
+Partition disk
+lscpu | grep -i "vendor id"
+lspci | grep -Ei "vga|3d"
 lsblk
 cfdisk /dev/nvme0n1
 Label type gpt
-New 512M Type EFI System
-New 16G Type Linux swap
+New 1G Type EFI System
 New Rest Type Linux filesystem
 Write yes
 quit
 lsblk
 
-3. Format & mount
-cryptsetup luksFormat /dev/nvme0n1p3
+Format & mount
+cryptsetup luksFormat /dev/nvme0n1p2
 YES uppercase
 Enter passphrase
 Confirm passphrase
-cryptsetup open /dev/nvme0n1p3 cryptroot
+cryptsetup open /dev/nvme0n1p2 cryptroot
 Enter passphrase
 mkfs.fat -F32 /dev/nvme0n1p1
-mkswap /dev/nvme0n1p2
 mkfs.ext4 /dev/mapper/cryptroot
 mount /dev/mapper/cryptroot /mnt
 mkdir -p /mnt/boot
 mount /dev/nvme0n1p1 /mnt/boot
-swapon /dev/nvme0n1p2
 
-4. Install base system
-pacstrap -K /mnt base linux linux-firmware intel-ucode nano sudo networkmanager cryptsetup grub efibootmgr
+Install base system
+pacstrap -K /mnt base linux linux-lts linux-firmware intel-ucode nano neovim sudo networkmanager cryptsetup efibootmgr sbctl
 genfstab -U /mnt >> /mnt/etc/fstab
 arch-chroot /mnt
 
-5. Base config
+Base config
 ln -sf /usr/share/zoneinfo/Asia/Bangkok /etc/localtime
 hwclock --systohc
 nano /etc/locale.gen
@@ -61,13 +60,24 @@ nano /etc/mkinitcpio.conf
 HOOKS=(base udev autodetect microcode modconf kms keyboard keymap consolefont block encrypt filesystems fsck)
 mkinitcpio -P
 
-6. Bootloader
-blkid -s UUID -o value /dev/nvme0n1p3
-nano /etc/default/grub
-GRUB_CMDLINE_LINUX="cryptdevice=UUID=xxxx:cryptroot root=/dev/mapper/cryptroot"
-xxxx = UUID of nvme0n1p3 (the LUKS partition, NOT cryptroot)
-grub-install --target=x86_64-efi --efi-directory=/boot --bootloader-id=GRUB
-grub-mkconfig -o /boot/grub/grub.cfg
+Bootloader
+echo "cryptdevice=UUID=$(blkid -s UUID -o value /dev/nvme0n1p2):cryptroot root=/dev/mapper/cryptroot rw lsm=landlock,lockdown,yama,integrity,apparmor,bpf" > /etc/kernel/cmdline
+cat /etc/kernel/cmdline
+nano /etc/mkinitcpio.d/linux.preset
+Comment out default_image
+default_uki="/boot/EFI/Linux/arch-linux.efi"
+nano /etc/mkinitcpio.d/linux-lts.preset
+Comment out default_image
+default_uki="/boot/EFI/Linux/arch-linux-lts.efi"
+mkdir -p /boot/EFI/Linux
+mkinitcpio -P
+ls -lh /boot/EFI/Linux
+bootctl install
+nano /boot/loader/loader.conf
+timeout 3
+editor no
+bootctl list
+efibootmgr
 systemctl enable NetworkManager
 exit
 umount -R /mnt
@@ -76,20 +86,101 @@ reboot
 sudo cryptsetup --perf-no_read_workqueue --perf-no_write_workqueue --persistent refresh cryptroot
 sudo cryptsetup status cryptroot
 
-7. After reboot network & X11
+2. After reboot network, X11 & paru
 Login as apcl
 nmcli device wifi list
 nmcli device wifi connect "SSID" password "WIFI_PASSWORD"
 sudo pacman -Syu
 sudo pacman -S xorg-server xorg-xinit xorg-setxkbmap xorg-xsetroot xorg-xrandr xdg-utils git base-devel libxft libx11 libxinerama
 
-8. Desktop & Terminal & dmenu
+paru
+cd ~
+git clone https://aur.archlinux.org/paru-bin.git
+cd paru-bin
+makepkg -si
+cd ~
+
+GPU
+lspci -k | grep -A3 -Ei "vga|3d"
+sudo pacman -S mesa
+
+NVIDIA RTX 3060
+sudo pacman -Syu --needed linux-headers linux-lts-headers nvidia-open-dkms nvidia-utils nvidia-prime opencl-nvidia
+reboot
+
+Check
+dkms status
+nvidia-smi
+prime-run <program>
+
+3. Secure Boot & Recovery
+Recovery
+LUKS header backup to a second offline drive
+lsblk -f
+sudo mkdir -p /mnt/backup
+sudo mount /dev/sdX1 /mnt/backup
+sudo cryptsetup luksHeaderBackup /dev/nvme0n1p2 --header-backup-file /mnt/backup/luks-header.img
+sudo umount /mnt/backup
+
+Boot fail
+BIOS: Secure Boot off, boot from USB
+lsblk -f
+cryptsetup open /dev/nvme0n1p2 cryptroot
+mount /dev/mapper/cryptroot /mnt
+mount /dev/nvme0n1p1 /mnt/boot
+arch-chroot /mnt
+mkinitcpio -P
+bootctl install
+sbctl sign-all
+sbctl verify
+exit
+umount -R /mnt
+cryptsetup close cryptroot
+reboot
+
+BIOS lost keys
+Restore factory Secure Boot keys
+
+Secure Boot
+sudo sbctl status
+sudo sbctl create-keys
+sudo sbctl sign -s -o /usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed /usr/lib/systemd/boot/efi/systemd-bootx64.efi
+sudo bootctl install
+sudo sbctl sign -s /boot/EFI/Linux/arch-linux.efi
+sudo sbctl sign -s /boot/EFI/Linux/arch-linux-lts.efi
+sudo sbctl verify
+sudo systemctl enable systemd-boot-update.service
+systemctl reboot --firmware-setup
+
+BIOS
+Set Supervisor Password
+Clear Secure Boot keys for Setup Mode
+Save and boot Arch
+
+sudo sbctl status
+Setup Mode must be Enabled
+sudo sbctl enroll-keys -m -f
+sudo sbctl verify
+systemctl reboot --firmware-setup
+
+BIOS
+Secure Boot on
+Disable network boot
+Internal disk first in boot order
+Save and boot Arch
+
+sudo sbctl status
+bootctl status
+
+4. Desktop
+Desktop & Terminal & dmenu
+cd ~
 git clone https://git.suckless.org/st
 git clone https://git.suckless.org/dwm
 git clone https://git.suckless.org/dmenu
-cd ~/st && sudo make clean install && cd ..
-cd ~/dwm && sudo make clean install && cd ..
-cd ~/dmenu && sudo make clean install && cd ..
+cd ~/st && make && sudo make install && cd ..
+cd ~/dwm && make && sudo make install && cd ..
+cd ~/dmenu && make && sudo make install && cd ..
 echo "exec dwm" > ~/.xinitrc
 startx
 
@@ -126,46 +217,7 @@ Ctrl+u                clear whole line
 Ctrl+y                paste from primary selection
 Esc / Ctrl+g          cancel, close dmenu
 
-9. Fonts & Language
-sudo pacman -S ttf-jetbrains-mono-nerd noto-fonts
-fc-cache -fv
-fc-list | grep -i jetbrains
-Language
-setxkbmap -layout us,th -option grp:caps_toggle
-nano ~/.xinitrc
-export LANG=en_US.UTF-8
-export LC_ALL=en_US.UTF-8
-setxkbmap -layout "us,th" -option "grp:caps_toggle" &
-
-10. paru
-cd ~
-git clone https://aur.archlinux.org/paru-bin.git
-cd paru-bin
-makepkg -si
-cd ~
-
-11. Audio
-sudo pacman -S pipewire pipewire-alsa pipewire-pulse pipewire-jack wireplumber sof-firmware alsa-utils
-systemctl --user enable --now pipewire pipewire-pulse wireplumber
-wpctl status
-wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+
-wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
-wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
-sudo pacman -S bluez bluez-utils
-sudo systemctl enable --now bluetooth
-rfkill unblock bluetooth
-bluetoothctl
-power on
-agent on
-scan on
-scan off
-devices
-pair XX:XX:XX:XX:XX:XX
-trust XX:XX:XX:XX:XX:XX
-connect XX:XX:XX:XX:XX:XX
-disconnect XX:XX:XX:XX:XX:XX
-
-12. Screenshot
+Screenshot
 sudo pacman -S maim nsxiv xclip
 mkdir -p ~/Pictures
 maim ~/Pictures/screenshot.png
@@ -180,53 +232,9 @@ Add inside keys[]
 sudo make clean install
 reboot
 
-13.File explorer
-sudo pacman -S nnn tar zip unzip p7zip
-nnn
-j / Down / Ctrl+n     move down
-k / Up / Ctrl+p       move up
-h / Left / Backspace  go to parent directory
-l / Right / Enter     open file/directory
-g / Home              go to first entry
-G / End               go to last entry
-Ctrl+d / Page Down    scroll down half page
-Ctrl+u / Page Up      scroll up half page
-`                     go to root directory (/)
-~                     go to home directory
-@                     go to bookmark menu
-b                     show bookmarks list
-Ctrl+_                change directory via prompt
-d                     toggle detail view
-Space                 toggle select current entry
-a                     select all entries
-A                     toggle select-all in current dir
-v / Esc               clear selection
-y                     list selection
-p                     copy selected (paste)
-V                     move selected
-X                     delete selected
-r                     rename current entry
-n                     create new file/directory
-e                     edit file ($EDITOR)
-o                     open with...
-/                     filter/search entries
-, (comma)             sort toggle menu
-ct                    sort by time
-cs                    sort by size
-cv                    sort by version
-cr                    reverse sort order
-Ctrl+N (1-4)          switch context 1-4
-!                     spawn shell here
-;                     run command, show output
-Ctrl+L                redraw screen
-L                     show file stat/details
-Ctrl+G                show disk usage of dir
-?                     show help screen
-q / Q                 quit nnn
-
-14. dwm — white/light theme patch
+dwm — white/light theme patch
 cd ~/dwm
-sudo nano config.h
+nano config.h
 static const char col_gray1[] = "#000000";
 static const char col_gray2[] = "#000000";
 static const char col_gray3[] = "#ffffff";
@@ -248,14 +256,106 @@ static const char *colors[SchemeLast][2] = {
         [SchemeOut]  = { "#000000", "#cccccc" },
 };
 sudo make clean install
-Restart dwm (MODKEY+Shift+q then startx)
+Restart dwm: MODKEY+Shift+q then startx
 
-15. Time Date
+5. Fonts & Language
+sudo pacman -S ttf-jetbrains-mono-nerd noto-fonts
+fc-cache -fv
+fc-list | grep -i jetbrains
+Language
+setxkbmap -layout us,th -option grp:caps_toggle
+nano ~/.xinitrc
+Replace all with
+export LANG=en_US.UTF-8
+export LC_ALL=en_US.UTF-8
+setxkbmap -layout "us,th" -option "grp:caps_toggle" &
+exec dwm
+
+6. Audio & Video
+Audio
+sudo pacman -S pipewire pipewire-alsa pipewire-pulse pipewire-jack wireplumber sof-firmware alsa-utils
+systemctl --user enable --now pipewire pipewire-pulse wireplumber
+wpctl status
+wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+
+wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
+wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle
+sudo pacman -S bluez bluez-utils
+sudo systemctl enable --now bluetooth
+rfkill unblock bluetooth
+bluetoothctl
+power on
+agent on
+scan on
+scan off
+devices
+pair XX:XX:XX:XX:XX:XX
+trust XX:XX:XX:XX:XX:XX
+connect XX:XX:XX:XX:XX:XX
+disconnect XX:XX:XX:XX:XX:XX
+
+ffmpeg & v4l
+sudo pacman -S ffmpeg v4l-utils
+v4l2-ctl --list-devices
+v4l2-ctl -d /dev/video0 --list-formats-ext
+ffplay -f v4l2 -i /dev/video0
+ffmpeg -f v4l2 -i /dev/video0 -frames:v 1 photo.jpg
+ffmpeg -f v4l2 -framerate 30 -video_size 1280x720 -i /dev/video0 out.mp4
+ffmpeg -i in.mp4 out.mkv
+ffmpeg -i in.mp4 -vn -c:a libmp3lame out.mp3
+ffmpeg -ss 00:00:10 -i in.mp4 -t 5 -c copy cut.mp4
+
+7. File explorer
+sudo pacman -S nnn tar zip unzip p7zip
+nnn
+j / Down / Ctrl+n     move down
+k / Up / Ctrl+p       move up
+h / Left / Backspace  go to parent directory
+l / Right / Enter     open file/directory
+g / Home              go to first entry
+G / End               go to last entry
+Ctrl+d / Page Down    scroll down half page
+Ctrl+u / Page Up      scroll up half page
+`                     go to root directory /
+~                     go to home directory
+@                     go to bookmark menu
+b                     show bookmarks list
+Ctrl+_                change directory via prompt
+d                     toggle detail view
+Space                 toggle select current entry
+a                     select all entries
+A                     toggle select-all in current dir
+v / Esc               clear selection
+y                     list selection
+p                     copy selected
+V                     move selected
+X                     delete selected
+Ctrl+r / F2           rename current entry
+r                     batch rename
+n                     create new file/directory
+e                     edit file
+o                     open with...
+/                     filter/search entries
+,                     sort toggle menu
+ct                    sort by time
+cs                    sort by size
+cv                    sort by version
+cr                    reverse sort order
+Ctrl+N 1-4            switch context 1-4
+!                     spawn shell here
+;                     run command, show output
+Ctrl+L                redraw screen
+L                     show file stat/details
+Ctrl+G                show disk usage of dir
+?                     show help screen
+q / Q                 quit nnn
+
+8. Time, Battery, Touchpad & Disk
+Time Date
 sudo systemctl enable --now systemd-timesyncd
 timedatectl set-ntp true
 timedatectl status
 
-16. Battery
+Battery
 ls /sys/class/power_supply/
 cat /sys/class/power_supply/BAT0/capacity
 cat /sys/class/power_supply/BAT0/status
@@ -270,22 +370,60 @@ Uncomment
 #CPU_SCALING_GOVERNOR_ON_SAV=powersave
 sudo tlp start
 
+Intel CPU
 sudo pacman -S thermald
 sudo systemctl enable --now thermald
 
-17. Security
+Touchpad
+sudo pacman -S --needed xf86-input-libinput
+sudo mkdir -p /etc/X11/xorg.conf.d
+sudo nano /etc/X11/xorg.conf.d/30-touchpad.conf
+Section "InputClass"
+    Identifier "libinput touchpad"
+    MatchIsTouchpad "on"
+    Driver "libinput"
+    Option "Tapping" "on"
+    Option "TappingButtonMap" "lrm"
+    Option "NaturalScrolling" "true"
+    Option "ScrollMethod" "twofinger"
+    Option "DisableWhileTyping" "true"
+    Option "ClickMethod" "clickfinger"
+    Option "AccelSpeed" "0.3"
+EndSection
+reboot
+
+Disk
+df -h /
+sudo du -sh ~/vms /var/lib/ollama /var/cache/pacman/pkg
+
+9. Security & Sandbox
+Security
+
+Firewall
 sudo pacman -S ufw
 sudo systemctl enable --now ufw
 sudo ufw default deny incoming
 sudo ufw default allow outgoing
+sudo ufw logging low
 sudo ufw enable
 sudo ufw status verbose
+ss -tulpn
+
+Sysctl
 sudo tee /etc/sysctl.d/99-hardening.conf >/dev/null <<'EOF'
 kernel.dmesg_restrict=1
 kernel.kptr_restrict=2
 kernel.yama.ptrace_scope=1
+kernel.perf_event_paranoid=2
 kernel.unprivileged_bpf_disabled=1
+kernel.kexec_load_disabled=1
 net.core.bpf_jit_harden=2
+dev.tty.legacy_tiocsti=0
+fs.protected_symlinks=1
+fs.protected_hardlinks=1
+fs.protected_fifos=2
+fs.protected_regular=2
+fs.suid_dumpable=0
 net.ipv4.conf.all.rp_filter=1
 net.ipv4.conf.default.rp_filter=1
 net.ipv4.conf.all.accept_redirects=0
@@ -294,42 +432,158 @@ net.ipv6.conf.all.accept_redirects=0
 net.ipv6.conf.default.accept_redirects=0
 net.ipv4.conf.all.send_redirects=0
 net.ipv4.conf.default.send_redirects=0
+net.ipv4.conf.all.accept_source_route=0
+net.ipv4.conf.all.log_martians=1
+net.ipv4.icmp_echo_ignore_broadcasts=1
 net.ipv4.tcp_syncookies=1
 EOF
 sudo sysctl --system
-sysctl kernel.yama.ptrace_scope kernel.kptr_restrict
+sysctl kernel.yama.ptrace_scope kernel.kptr_restrict dev.tty.legacy_tiocsti
+
+gdb attach on / off
+sudo sysctl -w kernel.yama.ptrace_scope=0
+sudo sysctl -w kernel.yama.ptrace_scope=1
+
+AppArmor
+sudo pacman -S apparmor
+sudo systemctl enable --now apparmor
+cat /sys/kernel/security/lsm
+sudo aa-status
+
+Screen lock
+sudo pacman -S slock xss-lock xorg-xset
+nano ~/.xinitrc
+Add above exec dwm
+xset s 300 5
+xss-lock -- slock &
+sudo mkdir -p /etc/X11/xorg.conf.d
+sudo nano /etc/X11/xorg.conf.d/10-lock.conf
+Section "ServerFlags"
+    Option "DontVTSwitch" "true"
+    Option "DontZap" "true"
+EndSection
+Restart X
+loginctl lock-session
+
+USBGuard
+sudo pacman -S usbguard
+sudo sh -c 'usbguard generate-policy > /etc/usbguard/rules.conf'
+sudo cat /etc/usbguard/rules.conf
+sudo systemctl enable --now usbguard
+sudo usbguard list-devices
+sudo usbguard allow-device ID
+sudo usbguard allow-device -p ID
+
+Random MAC
+sudo mkdir -p /etc/NetworkManager/conf.d
+sudo nano /etc/NetworkManager/conf.d/00-mac.conf
+[device]
+wifi.scan-rand-mac-address=yes
+[connection]
+wifi.cloned-mac-address=stable
+ethernet.cloned-mac-address=stable
+sudo systemctl restart NetworkManager
+
+Zram
+sudo pacman -S zram-generator
+sudo nano /etc/systemd/zram-generator.conf
+[zram0]
+zram-size = ram / 2
+compression-algorithm = zstd
+sudo systemctl daemon-reload
+sudo systemctl start systemd-zram-setup@zram0.service
+zramctl
+swapon --show
+
+Home
+chmod 700 ~
+mkdir -p ~/.ssh && chmod 700 ~/.ssh
+
+Audit
+sudo pacman -S arch-audit
+arch-audit
+sudo pacman -Qk 2>&1 | grep -v " 0 missing"
+
+Passwords & Backup
+sudo pacman -S keepassxc restic
+findmnt /mnt/backup
+sudo install -d -o "$USER" /mnt/backup/repo
+restic init -r /mnt/backup/repo
+restic -r /mnt/backup/repo backup ~ --exclude ~/vms --exclude ~/.cache
+restic -r /mnt/backup/repo snapshots
+restic -r /mnt/backup/repo check
+restic -r /mnt/backup/repo restore latest --target ~/restore-test
+
+Verify downloads
+gpg --import publisher-key.asc
+gpg --verify SHA256SUMS.gpg SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+
+Sandbox
+sudo pacman -S bubblewrap
+mkdir -p ~/.local/bin ~/sbx-work
+cat > ~/.local/bin/sbx <<'EOF'
 #!/usr/bin/env bash
-set -e
-sudo pacman -S --needed apparmor
-sudo systemctl enable apparmor
-LSM="lsm=landlock,lockdown,yama,integrity,apparmor,bpf"
-if grep -q apparmor /sys/kernel/security/lsm; then
-  echo "AppArmor already enabled in kernel, skipping kernel parameter"
-elif [ -f /etc/default/grub ]; then
-  grep -q "apparmor" /etc/default/grub || \
-    sudo sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=\"\(.*\)\"|GRUB_CMDLINE_LINUX_DEFAULT=\"\1 $LSM\"|" /etc/default/grub
-  sudo grub-mkconfig -o /boot/grub/grub.cfg
-elif ls /boot/loader/entries/*.conf >/dev/null 2>&1; then
-  for f in /boot/loader/entries/*.conf; do
-    grep -q "apparmor" "$f" || sudo sed -i "/^options/ s|$| $LSM|" "$f"
-  done
-else
-  echo "Add $LSM to your kernel parameters manually"
-fi
-echo "Done. Reboot, then run: aa-enabled && sudo aa-status"
+NET=--unshare-net
+CD="$HOME/sbx-work"
+B=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --net) NET=--share-net; shift;;
+    --rw)  p="$(realpath "$2")" || exit 1; B+=(--bind "$p" "$p"); shift 2;;
+    --ro)  p="$(realpath "$2")" || exit 1; B+=(--ro-bind "$p" "$p"); shift 2;;
+    --cd)  CD="$(realpath "$2")" || exit 1; shift 2;;
+    *) break;;
+  esac
+done
+S=(--new-session)
+[ "$(cat /proc/sys/dev/tty/legacy_tiocsti 2>/dev/null)" = 0 ] && S=()
+mkdir -p "$HOME/sbx-work"
+exec bwrap \
+  --ro-bind /usr /usr \
+  --ro-bind-try /opt /opt \
+  --symlink usr/bin /bin \
+  --symlink usr/bin /sbin \
+  --symlink usr/lib /lib \
+  --symlink usr/lib /lib64 \
+  --ro-bind /etc /etc \
+  --ro-bind-try /run/systemd/resolve /run/systemd/resolve \
+  --ro-bind-try /run/NetworkManager /run/NetworkManager \
+  --proc /proc --dev /dev --tmpfs /tmp \
+  --ro-bind-try "$HOME/go/bin" "$HOME/go/bin" \
+  --bind "$HOME/sbx-work" "$HOME/sbx-work" \
+  "${B[@]}" \
+  --clearenv \
+  --setenv HOME "$HOME" \
+  --setenv PATH "/usr/bin:$HOME/go/bin" \
+  --setenv TERM "${TERM:-xterm-256color}" \
+  --setenv LANG "${LANG:-en_US.UTF-8}" \
+  --chdir "$CD" \
+  --unshare-all $NET \
+  --die-with-parent "${S[@]}" \
+  "$@"
+EOF
+chmod +x ~/.local/bin/sbx
+cat > ~/.local/bin/oc <<'EOF'
+#!/usr/bin/env bash
+case "$HOME/" in
+  "${PWD%/}/"*) echo "oc: cd into a project folder first" >&2; exit 1;;
+esac
+mkdir -p ~/.config/opencode ~/.local/share/opencode
+exec sbx --net --rw "$PWD" --rw ~/.config/opencode --rw ~/.local/share/opencode --cd "$PWD" opencode "$@"
+EOF
+chmod +x ~/.local/bin/oc
+echo 'export PATH="$HOME/.local/bin:$HOME/go/bin:$PATH"' >> ~/.bashrc
+source ~/.bashrc
 
-18. ffmpeg & v4l
-sudo pacman -S ffmpeg v4l-utils
-v4l2-ctl --list-devices
-v4l2-ctl -d /dev/video0 --list-formats-ext
-ffplay -f v4l2 -i /dev/video0
-ffmpeg -f v4l2 -i /dev/video0 -frames:v 1 photo.jpg
-ffmpeg -f v4l2 -framerate 30 -video_size 1280x720 -i /dev/video0 out.mp4
-ffmpeg -i in.mp4 out.mkv
-ffmpeg -i in.mp4 -vn -c:a libmp3lame out.mp3
-ffmpeg -ss 00:00:10 -i in.mp4 -t 5 -c copy cut.mp4
+sbx some-tool --help
+sbx --net some-tool target
+sbx --ro ~/samples --cd ~/samples ./binary
+paru -S opencode-bin
+oc
 
-19. Neovim
+10. Neovim & Tmux
+Neovim
 sudo pacman -S neovim
 mkdir -p ~/.config/nvim
 nvim ~/.config/nvim/init.lua
@@ -381,10 +635,10 @@ r<char>               replace single char
 cw                    change word
 cc                    change line
 >> / <<               indent/unindent
-d (visual)            delete selection
-y (visual)            yank selection
-> / < (visual)        indent/unindent selection
-~ (visual)            toggle case
+d in visual            delete selection
+y in visual            yank selection
+> / < in visual        indent/unindent selection
+~ in visual            toggle case
 /pattern              search forward
 ?pattern              search backward
 n / N                 next/prev match
@@ -405,7 +659,7 @@ ZQ                    quit without saving
 m<letter>             set mark
 `<letter>             jump to mark
 
-20. Tmux
+Tmux
 sudo pacman -S tmux
 nvim ~/.tmux.conf
 cat << 'EOF' > ~/.tmux.conf
@@ -451,7 +705,7 @@ prefix w              list windows
 prefix l              last active window
 prefix |               split vertical
 prefix -              split horizontal
-prefix h/j/k/l        move pane (vi-style, custom bind)
+prefix h/j/k/l        move pane
 prefix o              cycle through panes
 prefix ;              toggle last active pane
 prefix q              show pane numbers
@@ -461,278 +715,23 @@ prefix !              break pane into new window
 prefix {              swap pane left/up
 prefix }              swap pane right/down
 prefix Ctrl+o         rotate panes
-prefix H/J/K/L         resize pane (custom bind, repeatable)
+prefix H/J/K/L         resize pane
 prefix [               enter copy mode
 prefix ]               paste buffer
-v                      begin selection (in copy mode, vi-style)
-y                      copy selection and exit (in copy mode, vi-style)
+v                      begin selection in copy mode
+y                      copy selection and exit
 q                      exit copy mode
 prefix d               detach session
 prefix s               list sessions
 prefix $               rename session
 prefix (               previous session
 prefix )               next session
-prefix r               reload config (custom bind)
+prefix r               reload config
 prefix :               enter command prompt
 prefix ?               list all keybindings
 prefix t               show clock
 
-21.Numpad
-sudo pacman -S --needed xf86-input-libinput
-sudo mkdir -p /etc/X11/xorg.conf.d
-sudo nano /etc/X11/xorg.conf.d/30-touchpad.conf
-Section "InputClass"
-    Identifier "libinput touchpad"
-    MatchIsTouchpad "on"
-    Driver "libinput"
-    Option "Tapping" "on"
-    Option "TappingButtonMap" "lrm"
-    Option "NaturalScrolling" "true"
-    Option "ScrollMethod" "twofinger"
-    Option "DisableWhileTyping" "true"
-    Option "ClickMethod" "clickfinger"
-    Option "AccelSpeed" "0.3"
-EndSection
-reboot
-
-22. Vm
-sudo pacman -Syu qemu-full
-sudo pacman -S qemu-img
-sudo pacman -S wget
-reboot
-ls /dev/kvm
-sudo usermod -aG kvm $USER
-reboot
-groups
-qemu-system-x86_64 -device help | grep virtio-vga
-sudo pacman -S edk2-ovmf swtpm
-
-Folders
-mkdir -p ~/vms/{ubuntu,blackarch,lfs,windows,isos}
-qemu-img create -f qcow2 -o lazy_refcounts=on ~/vms/ubuntu/disk.qcow2 30G
-qemu-img create -f qcow2 -o lazy_refcounts=on ~/vms/blackarch/disk.qcow2 60G
-qemu-img create -f qcow2 -o lazy_refcounts=on ~/vms/lfs/disk.qcow2 30G
-qemu-img create -f qcow2 -o lazy_refcounts=on ~/vms/windows/disk.qcow2 80G
-ls -lh ~/vms/*/disk.qcow2
-
-ISO
-cd ~/vms/isos
-wget -c https://releases.ubuntu.com/resolute/ubuntu-26.04.1-desktop-amd64.iso -O ubuntu.iso
-wget -c https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso -O virtio-win.iso
-https://www.microsoft.com/software-download/windows10ISO
-https://blackarch.org/downloads.html
-wget -c "" -O blackarch.iso
-wget -c "" -O win.iso
-sha1sum ~/vms/isos/blackarch.iso
-ls -lh ~/vms/isos
-echo "ae64930aeddc491a4644bb3fa92a715145713c65  blackarch.iso" | sha1sum -c
-
-run.sh Linux
-cat > ~/vms/ubuntu/run.sh <<'EOF'
-#!/bin/sh
-cd "$(dirname "$0")"
-qemu-system-x86_64 \
-  -machine q35,accel=kvm -cpu host -smp 4 -m 4G \
-  -drive file=disk.qcow2,if=virtio,cache=writeback,discard=unmap,aio=threads \
-  -nic user,model=virtio-net-pci \
-  -device virtio-vga -display gtk \
-  "$@"
-EOF
-cp ~/vms/ubuntu/run.sh ~/vms/blackarch/run.sh
-cp ~/vms/ubuntu/run.sh ~/vms/lfs/run.sh
-chmod +x ~/vms/*/run.sh
-
-Ubuntu
-cd ~/vms/ubuntu
-./run.sh -cdrom ../isos/ubuntu.iso -boot d
-./run.sh
-
-BlackArch
-cd ~/vms/blackarch
-./run.sh -cdrom ../isos/blackarch.iso -boot d
-Login root / blackarch then run the installer
-./run.sh
-
-LFS
-cd ~/vms/ubuntu
-./run.sh -drive file=../lfs/disk.qcow2,if=virtio
-lsblk
-sudo apt update
-sudo apt install build-essential bison gawk m4 texinfo python3
-sudo ln -sf bash /bin/sh
-sudo fdisk /dev/vdb
-sudo mkfs.ext4 /dev/vdb1
-export LFS=/mnt/lfs
-sudo mkdir -p $LFS
-sudo mount /dev/vdb1 $LFS
-Follow the LFS book from chapter 3 at linuxfromscratch.org
-cd ~/vms/lfs
-./run.sh
-
-Windows
-cat > ~/vms/windows/run.sh <<'EOF'
-#!/bin/sh
-cd "$(dirname "$0")"
-qemu-system-x86_64 \
-  -machine q35,accel=kvm \
-  -cpu host,hv_relaxed,hv_vapic,hv_time,hv_spinlocks=0x1fff \
-  -smp 4 -m 4G \
-  -drive file=disk.qcow2,if=virtio,cache=writeback,discard=unmap \
-  -nic user,model=virtio-net-pci \
-  -vga std -display gtk -usb -device usb-tablet \
-  "$@"
-EOF
-chmod +x ~/vms/windows/run.sh
-cd ~/vms/windows
-./run.sh -cdrom ../isos/win.iso -drive file=../isos/virtio-win.iso,media=cdrom -boot d
-Load driver viostor from the virtio-win CD when choosing disk
-./run.sh
-
-Snapshot
-qemu-img snapshot -c clean ~/vms/ubuntu/disk.qcow2
-qemu-img snapshot -l ~/vms/ubuntu/disk.qcow2
-qemu-img snapshot -a clean ~/vms/ubuntu/disk.qcow2
-qemu-img snapshot -d clean ~/vms/ubuntu/disk.qcow2
-Cut internet for exploit testing: use -nic user,model=virtio-net-pci,restrict=on
-
-Keys
-Ctrl+Alt+G   release keyboard
-Ctrl+Alt+F   fullscreen
--display sdl,grab-mod=rctrl   if Ctrl+Alt conflicts with dwm
--nographic   terminal only, exit with Ctrl+A then X
-
-sudo pacman -S zram-generator
-sudo nano /etc/systemd/zram-generator.conf
-[zram0]
-zram-size = ram / 2
-compression-algorithm = zstd
-sudo systemctl daemon-reload
-sudo systemctl start systemd-zram-setup@zram0.service
-zramctl
-
-23.Sec Tools
-curl -O https://blackarch.org/strap.sh
-nvim strap.sh
-sha1sum strap.sh
-Compare the hash with the one on https://blackarch.org/downloads.html
-echo d338a4bb95d9e09f97508da68ac9e17d963b85f6 strap.sh | sha1sum -c
-chmod +x strap.sh
-sudo ./strap.sh
-sudo pacman -Syu
-pacman -Sg | grep blackarch
-sudo pacman -S tool-name
-
-1. gdb
-sudo pacman -S gdb
-gdb ./binary
-
-2. pwndbg
-git clone https://github.com/pwndbg/pwndbg ~/pwndbg && cd ~/pwndbg && ./setup.sh
-gdb ./binary
-
-3. pwntools
-pip install pwntools
-python3 exploit.py
-
-4. ropper
-pip install ropper
-ropper --file ./binary
-
-5. radare2
-sudo pacman -S radare2
-r2 ./binary
-
-6. ghidra
-paru -S ghidra-bin
-ghidra
-
-7. checksec
-paru -S checksec
-checksec --file=./binary
-
-8. afl++
-paru -S afl++
-afl-fuzz -i input_dir -o output_dir -- ./target @@
-
-9. burpsuite
-paru -S burpsuite
-burpsuite
-
-10. nmap
-sudo pacman -S nmap
-nmap <target>
-
-11. subfinder
-paru -S subfinder
-subfinder -d example.com
-
-12. httpx
-paru -S httpx
-subfinder -d example.com | httpx
-
-13. nuclei
-paru -S nuclei
-nuclei -u https://example.com
-
-14. ffuf
-paru -S ffuf
-ffuf -u https://example.com/FUZZ -w wordlist.txt
-
-15. gobuster
-paru -S gobuster
-gobuster dir -u https://example.com -w wordlist.txt
-
-16. amass
-paru -S amass
-amass enum -d example.com
-
-17. katana
-go install github.com/projectdiscovery/katana/cmd/katana@latest
-katana -u https://example.com
-
-18. waybackurls
-go install github.com/tomnomnom/waybackurls@latest
-echo example.com | waybackurls
-
-19. anew
-go install github.com/tomnomnom/anew@latest
-cat newlist.txt | anew masterlist.txt
-
-24.Progaming Language
-
-1. C / C++
-sudo pacman -S gcc make gdb
-
-2. Python
-sudo pacman -S python python-pip
-pip install pwntools ropper
-
-3. Assembly
-sudo pacman -S nasm
-
-4. Rust
-sudo pacman -S rustup
-rustup default stable
-
-5. Go
-sudo pacman -S go
-
-6. JavaScript
-sudo pacman -S nodejs npm
-
-7. PHP
-sudo pacman -S php
-
-8. Ruby
-sudo pacman -S ruby
-
-9. Lua
-sudo pacman -S lua
-
-10. Java
-sudo pacman -S jdk-openjdk
-
-25. Browser
+11. Browser
 #!/usr/bin/env bash
 set -e
 
@@ -754,7 +753,11 @@ sudo tee /etc/firefox/policies/policies.json >/dev/null <<'EOF'
 EOF
 mkdir -p ~/.config/tridactyl
 echo 'set editorcmd st -e nvim' > ~/.config/tridactyl/tridactylrc
-Firefox
+Firefox bb profile
+firefox -CreateProfile bb
+firefox -P bb --no-remote
+
+Firefox Tridactyl
 j / k                 scroll down/up
 h / l                 scroll left/right
 gg                    scroll to top of page
@@ -764,17 +767,17 @@ Ctrl+f / Ctrl+b       scroll full page down/up
 H                     go back in history
 L                     go forward in history
 r                     reload page
-R                     reload page (bypass cache)
+R                     reload page bypass cache
 gi                    focus first input field
-t                     open new tab (prompt for URL)
+t                     open new tab with URL prompt
 d                     close current tab
 u                     undo close tab
 J / gT                previous tab
 K / gt                next tab
 gx0 / g0              go to first tab
 gx$ / g$              go to last tab
-Ctrl+n                next tab (alt)
-Ctrl+p                previous tab (alt)
+Ctrl+n                next tab alt
+Ctrl+p                previous tab alt
 b                     switch tabs via menu
 B                     switch tabs, open in new window
 yt                    duplicate current tab
@@ -785,12 +788,12 @@ F                     show hints, open link in new tab
 ;i                    show hints, open image in current tab
 gf                    view page source
 A                     bookmark current page
-ZZ                    close window (with confirm)
+ZZ                    close window with confirm
 /                     find on page
 n / N                 next/prev search match
-o                     open URL (prompt, same tab)
-O                     open URL (prompt, edit current URL)
-w                     open URL in new window (prompt)
+o                     open URL - prompt, same tab
+O                     open URL - prompt, edit current URL
+w                     open URL in new window - prompt
 :                     command mode
 yy                    copy current page URL
 yc                    copy current page title
@@ -801,7 +804,43 @@ gu                    go up one level in URL path
 gU                    go to root of current domain
 .                     repeat last command
 
-26. Ai Agent
+12. Programming Language
+C / C++
+sudo pacman -S gcc make gdb
+
+Python
+sudo pacman -S python python-pip
+python -m venv ~/venv/sec
+source ~/venv/sec/bin/activate
+pip install pwntools ropper
+
+Assembly
+sudo pacman -S nasm
+
+Rust
+sudo pacman -S rustup
+rustup default stable
+
+Go
+sudo pacman -S go
+
+JavaScript
+sudo pacman -S nodejs npm
+
+PHP
+sudo pacman -S php
+
+Ruby
+sudo pacman -S ruby
+
+Lua
+sudo pacman -S lua
+
+Java
+sudo pacman -S jdk-openjdk
+
+13. Ai Agent & Ollama
+Ai Agent
 paru -S opencode-bin
 opencode
 /help                 show help dialog
@@ -809,17 +848,17 @@ opencode
 /connect              add a model provider + API key
 /models               open model picker
 /mcp                  list configured MCP servers
-/themes (or /theme)   switch theme
-/new (or /clear)      start new session
-/sessions (or /resume, /continue)   list/switch sessions
-/share                share current session (public link)
+/themes or /theme   switch theme
+/new or /clear      start new session
+/sessions or /resume or /continue   list/switch sessions
+/share                share current session public link
 /unshare              cancel sharing
 /export               export conversation to Markdown, open in $EDITOR
-/compact (or /summarize)   compact/summarize current session
+/compact or /summarize   compact/summarize current session
 /details              toggle tool execution details
 /undo                 undo last message
 /redo                 redo
-/exit (or /quit, /q)  exit OpenCode
+/exit or /quit or /q  exit OpenCode
 ctrl+x h              show help
 ctrl+x n              new session
 ctrl+x c              compact session
@@ -830,7 +869,7 @@ ctrl+x s              share session
 ctrl+x t              list/switch themes
 ctrl+x x              export conversation
 ctrl+x q              quit
-ctrl+p                command palette (list all commands)
+ctrl+p                command palette - list all commands
 ctrl+c / ctrl+d        exit app
 escape                 interrupt current session
 ctrl+z                 suspend terminal
@@ -845,7 +884,179 @@ opencode upgrade               update OpenCode
 opencode debug config          show resolved config
 opencode --help                CLI help
 
-27.Music
-sudo pacman -S reaper
-reaper
+Ollama
+sudo pacman -S ollama
+sudo pacman -S ollama-cuda
+sudo systemctl start ollama
+free -h
+ollama pull qwen3.5:9b
+ollama run qwen3.5:9b
+ollama list
+ollama ps
+ollama stop qwen3.5:9b
+ollama rm qwen3.5:9b
+sudo systemctl stop ollama
+/?                    show help
+/clear                clear chat context
+/show info            show model info
+/bye                  exit chat
+Ctrl+c                stop response
+Ctrl+d                exit chat
 
+14. Vm
+QEMU
+sudo pacman -S qemu-full edk2-ovmf wget
+ls /dev/kvm
+sudo usermod -aG kvm $USER
+reboot
+groups
+
+Folders
+mkdir -p ~/vms/{arch,gentoo,isos}
+qemu-img create -f qcow2 -o lazy_refcounts=on ~/vms/arch/disk.qcow2 30G
+qemu-img create -f qcow2 -o lazy_refcounts=on ~/vms/gentoo/disk.qcow2 50G
+cp /usr/share/edk2/x64/OVMF_VARS.4m.fd ~/vms/arch/
+cp /usr/share/edk2/x64/OVMF_VARS.4m.fd ~/vms/gentoo/
+
+Arch ISO
+cd ~/vms/isos
+wget -c https://geo.mirror.pkgbuild.com/iso/latest/archlinux-x86_64.iso
+wget https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt -O arch-sha256sums.txt
+sha256sum -c --ignore-missing arch-sha256sums.txt
+
+Gentoo ISO
+cd ~/vms/isos
+B=https://distfiles.gentoo.org/releases/amd64/autobuilds/current-install-amd64-minimal
+F=$(curl -fsS $B/latest-install-amd64-minimal.txt | grep -om1 'install-amd64-minimal-[0-9TZ]*\.iso')
+echo "$F"
+wget -c "$B/$F"
+wget "$B/$F.sha256"
+sha256sum -c --ignore-missing "$F.sha256"
+mv "$F" gentoo.iso
+
+run.sh
+cat > ~/vms/arch/run.sh <<'EOF'
+#!/bin/sh
+cd "$(dirname "$0")"
+exec qemu-system-x86_64 \
+  -machine q35,accel=kvm -cpu host -smp "${CPU:-4}" -m "${MEM:-4G}" \
+  -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
+  -drive if=pflash,format=raw,file=OVMF_VARS.4m.fd \
+  -drive file=disk.qcow2,if=virtio,cache=writeback,discard=unmap,aio=threads \
+  -nic "${NIC:-user,model=virtio-net-pci}" \
+  -device virtio-vga -display gtk \
+  "$@"
+EOF
+cp ~/vms/arch/run.sh ~/vms/gentoo/run.sh
+chmod +x ~/vms/{arch,gentoo}/run.sh
+
+Arch
+cd ~/vms/arch
+./run.sh -cdrom ../isos/archlinux-x86_64.iso
+Follow section 1, skip Wi-Fi
+Disk /dev/vda, partitions /dev/vda1 /dev/vda2
+Poweroff then boot from disk
+./run.sh
+
+Gentoo
+cd ~/vms/gentoo
+CPU=6 MEM=6G ./run.sh -cdrom ../isos/gentoo.iso
+Follow https://wiki.gentoo.org/wiki/Handbook:AMD64
+Disk /dev/vda
+Poweroff then boot from disk
+CPU=6 MEM=6G ./run.sh
+
+No network
+NIC=none ./run.sh
+
+Snapshot, VM off
+qemu-img snapshot -c clean disk.qcow2
+qemu-img snapshot -l disk.qcow2
+qemu-img snapshot -a clean disk.qcow2
+qemu-img snapshot -d clean disk.qcow2
+
+Keys
+Ctrl+Alt+G            release keyboard
+Ctrl+Alt+F            fullscreen
+
+15. Sec Tools & Red Team
+BlackArch repo
+curl -O https://blackarch.org/strap.sh
+nvim strap.sh
+sha1sum strap.sh
+Compare with https://blackarch.org/downloads.html
+echo "HASH_FROM_DOWNLOADS_PAGE  strap.sh" | sha1sum -c
+chmod +x strap.sh
+sudo ./strap.sh
+sudo pacman -Syu
+
+Low-level Exploit & Reverse
+Language: C / C++ / Assembly / Python / Rust
+sudo pacman -S --needed gdb nasm strace ltrace radare2 ghidra checksec afl++
+git clone https://github.com/pwndbg/pwndbg ~/pwndbg && cd ~/pwndbg && ./setup.sh
+cd ~
+python -m venv ~/venv/sec
+source ~/venv/sec/bin/activate
+pip install pwntools ropper
+gdb ./binary
+r2 ./binary
+ghidra
+checksec --file=./binary
+ropper --file ./binary
+python exploit.py
+afl-fuzz -i input_dir -o output_dir -- ./target @@
+
+Web & Bug Bounty
+Language: JavaScript / Python / PHP / SQL / Go
+sudo pacman -S --needed burpsuite ffuf gobuster sqlmap subfinder nuclei amass sqlite
+go install github.com/projectdiscovery/httpx/cmd/httpx@latest
+CGO_ENABLED=1 go install github.com/projectdiscovery/katana/cmd/katana@latest
+go install github.com/tomnomnom/waybackurls@latest
+go install github.com/tomnomnom/anew@latest
+burpsuite
+subfinder -d example.com | httpx
+katana -u https://example.com
+echo example.com | waybackurls
+nuclei -u https://example.com
+ffuf -u https://example.com/FUZZ -w wordlist.txt
+gobuster dir -u https://example.com -w wordlist.txt
+amass enum -d example.com
+cat newlist.txt | anew masterlist.txt
+sqlmap -h
+
+Network & Pentest
+Language: Python / Bash
+sudo pacman -S --needed nmap wireshark-qt tcpdump openbsd-netcat socat metasploit
+sudo usermod -aG wireshark $USER
+reboot
+nmap <target>
+sudo tcpdump -i wlan0
+wireshark
+msfconsole
+
+Red Team & Active Directory
+Language: PowerShell / C# / Python / Go / Bash
+sudo pacman -S --needed impacket netexec bloodhound
+paru -S powershell-bin
+sudo pacman -S dotnet-sdk
+pwsh
+dotnet --version
+nxc --help
+bloodhound --help
+
+Password
+Language: Python / Bash
+sudo pacman -S --needed hashcat john hydra medusa seclists
+hashcat -I
+hashcat -b -m 0
+hashcat --help
+john --help
+hydra -h
+medusa -h
+
+Hashcat Keys
+s                     show status
+p                     pause
+r                     resume
+c                     checkpoint stop
+q                     quit
