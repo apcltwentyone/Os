@@ -1,4 +1,4 @@
-Arch My Set — Minimal
+Arch My Set
 1. Install Arch
 Connect Wi-Fi
 iwctl
@@ -83,11 +83,11 @@ exit
 umount -R /mnt
 cryptsetup close cryptroot
 reboot
-sudo cryptsetup --perf-no_read_workqueue --perf-no_write_workqueue --persistent refresh cryptroot
-sudo cryptsetup status cryptroot
 
 2. After reboot network, X11 & paru
 Login as apcl
+sudo cryptsetup --perf-no_read_workqueue --perf-no_write_workqueue --persistent refresh cryptroot
+sudo cryptsetup status cryptroot
 nmcli device wifi list
 nmcli device wifi connect "SSID" password "WIFI_PASSWORD"
 sudo pacman -Syu
@@ -173,6 +173,11 @@ sudo sbctl status
 bootctl status
 
 4. Desktop
+Fonts
+sudo pacman -S ttf-jetbrains-mono-nerd noto-fonts
+fc-cache -fv
+fc-list | grep -i jetbrains
+
 Desktop & Terminal & dmenu
 cd ~
 git clone https://git.suckless.org/st
@@ -184,26 +189,51 @@ cd ~/dmenu && make && sudo make install && cd ..
 echo "exec dwm" > ~/.xinitrc
 startx
 
+Dwm Keycaps
+Alt+Shift+Enter            open st
+Alt+p                      open dmenu
+Alt+j / Alt+k              focus next / previous window
+Alt+h / Alt+l              shrink / grow master area
+Alt+i / Alt+d              more / fewer master windows
+Alt+Enter                  move window to / from master
+Alt+Shift+c                close window
+Alt+t                      tiled layout
+Alt+f                      floating layout
+Alt+m                      monocle layout
+Alt+Space                  switch to previous layout
+Alt+Shift+Space            toggle window floating
+Alt+b                      toggle bar
+Alt+1..9                   view tag
+Alt+Shift+1..9             move window to tag
+Alt+Ctrl+1..9              add / remove tag from view
+Alt+Ctrl+Shift+1..9        add / remove tag on window
+Alt+0                      view all tags
+Alt+Shift+0                show window on all tags
+Alt+Tab                    previous tag
+Alt+, / Alt+.              focus previous / next monitor
+Alt+Shift+, / Alt+Shift+.  move window to previous / next monitor
+Alt+Left drag              move window
+Alt+Right drag             resize window
+Alt+Middle click           toggle window floating
+Alt+Shift+q                quit dwm
+
 St Key Caps
 Ctrl+Shift+c          copy selection to clipboard
 Ctrl+Shift+v          paste from clipboard
 Ctrl+Shift+y          paste from primary selection
-Ctrl+Shift+n          open new st window
-Ctrl+Shift+Home       scroll to top of history
-Ctrl+Shift+End        scroll to bottom of history
-Ctrl+Shift+Page Up    scroll up one page
-Ctrl+Shift+Page Down  scroll down one page
-Ctrl+Shift+ +         increase font size
-Ctrl+Shift+ -         decrease font size
-Ctrl+Shift+Backspace  reset font size to default
-Ctrl+Print Screen     print full screen to printer
-Ctrl+Shift+Print      toggle terminal print mode
+Ctrl+Shift+Page Up    increase font size
+Ctrl+Shift+Page Down  decrease font size
+Ctrl+Shift+Home       reset font size to default
+Print Screen          print selection to printer
+Shift+Print Screen    print full screen to printer
+Ctrl+Print Screen     toggle terminal print mode
 
-Demanu Keycaps
+Dmenu Keycaps
 type                  filter list by text
 Tab                   autocomplete highlighted item
 Enter                 run/select highlighted item
-Shift+Enter           run without closing dmenu
+Ctrl+Enter            run selected item, keep dmenu open
+Shift+Enter           run typed text as is
 Ctrl+n / Ctrl+p       move selection down/up
 Up / Down             move selection down/up
 Page Up / Page Down   scroll one screen of items
@@ -213,7 +243,7 @@ Ctrl+e                cursor to end of line
 Ctrl+h / Backspace    delete char before cursor
 Ctrl+w                delete word before cursor
 Ctrl+k                delete to end of line
-Ctrl+u                clear whole line
+Ctrl+u                delete to start of line
 Ctrl+y                paste from primary selection
 Esc / Ctrl+g          cancel, close dmenu
 
@@ -256,13 +286,9 @@ static const char *colors[SchemeLast][2] = {
         [SchemeOut]  = { "#000000", "#cccccc" },
 };
 sudo make clean install
-Restart dwm: MODKEY+Shift+q then startx
+Restart dwm: Alt+Shift+q then startx
 
-5. Fonts & Language
-sudo pacman -S ttf-jetbrains-mono-nerd noto-fonts
-fc-cache -fv
-fc-list | grep -i jetbrains
-Language
+5. Language
 setxkbmap -layout us,th -option grp:caps_toggle
 nano ~/.xinitrc
 Replace all with
@@ -307,47 +333,55 @@ ffmpeg -ss 00:00:10 -i in.mp4 -t 5 -c copy cut.mp4
 7. File explorer
 sudo pacman -S nnn tar zip unzip p7zip
 nnn
-j / Down / Ctrl+n     move down
-k / Up / Ctrl+p       move up
-h / Left / Backspace  go to parent directory
+j / Down              move down
+k / Up                move up
+h / Left              go to parent directory
 l / Right / Enter     open file/directory
-g / Home              go to first entry
-G / End               go to last entry
-Ctrl+d / Page Down    scroll down half page
-Ctrl+u / Page Up      scroll up half page
-`                     go to root directory /
+g / Ctrl+a            go to first entry
+G / Ctrl+e            go to last entry
+Ctrl+d / Page Down    page down
+Ctrl+u / Page Up      page up
 ~                     go to home directory
-@                     go to bookmark menu
-b                     show bookmarks list
-Ctrl+_                change directory via prompt
+`                     go to root directory /
+@                     go to start directory
+-                     go to previous directory
+1-4                   switch context 1-4
+Tab / Shift+Tab       cycle context
+,                     mark current directory
+B                     bookmark current directory
+b                     select bookmark
+/                     filter entries
+Ctrl+n                toggle type-to-nav
+.                     toggle hidden files
 d                     toggle detail view
+f                     show file stats
 Space                 toggle select current entry
+m                     select range / clear selection
 a                     select all entries
-A                     toggle select-all in current dir
-v / Esc               clear selection
-y                     list selection
-p                     copy selected
-V                     move selected
-X                     delete selected
-Ctrl+r / F2           rename current entry
+A                     invert selection
+E                     edit selection list
+p                     copy selected here
+v                     move selected here
+w                     copy / move selected as
+x                     delete
+Ctrl+r                rename / duplicate
 r                     batch rename
-n                     create new file/directory
+n                     create new file/directory/link
 e                     edit file
 o                     open with...
-/                     filter/search entries
-,                     sort toggle menu
-ct                    sort by time
-cs                    sort by size
-cv                    sort by version
-cr                    reverse sort order
-Ctrl+N 1-4            switch context 1-4
+z                     archive
+t                     sort toggle menu
+tt                    sort by time
+ts                    sort by size
+tv                    sort by version
+tr                    reverse sort order
+tc                    clear sort
 !                     spawn shell here
-;                     run command, show output
-Ctrl+L                redraw screen
-L                     show file stat/details
-Ctrl+G                show disk usage of dir
+]                     command prompt
+Ctrl+l                redraw screen
 ?                     show help screen
-q / Q                 quit nnn
+q                     quit context
+Ctrl+q                quit nnn
 
 8. Time, Battery, Touchpad & Disk
 Time Date
@@ -506,6 +540,7 @@ sudo pacman -Qk 2>&1 | grep -v " 0 missing"
 
 Passwords & Backup
 sudo pacman -S keepassxc restic
+sudo mount /dev/sdX1 /mnt/backup
 findmnt /mnt/backup
 sudo install -d -o "$USER" /mnt/backup/repo
 restic init -r /mnt/backup/repo
@@ -579,12 +614,9 @@ source ~/.bashrc
 sbx some-tool --help
 sbx --net some-tool target
 sbx --ro ~/samples --cd ~/samples ./binary
-paru -S opencode-bin
-oc
 
 10. Neovim & Tmux
 Neovim
-sudo pacman -S neovim
 mkdir -p ~/.config/nvim
 nvim ~/.config/nvim/init.lua
 vim.opt.number = true
@@ -702,7 +734,6 @@ prefix n              next window
 prefix p              previous window
 prefix 0..9           switch to window number
 prefix w              list windows
-prefix l              last active window
 prefix |               split vertical
 prefix -              split horizontal
 prefix h/j/k/l        move pane
@@ -732,9 +763,6 @@ prefix ?               list all keybindings
 prefix t               show clock
 
 11. Browser
-#!/usr/bin/env bash
-set -e
-
 sudo pacman -S --needed firefox
 paru -S --needed tridactyl-native
 
@@ -774,13 +802,13 @@ d                     close current tab
 u                     undo close tab
 J / gT                previous tab
 K / gt                next tab
-gx0 / g0              go to first tab
-gx$ / g$              go to last tab
-Ctrl+n                next tab alt
-Ctrl+p                previous tab alt
+g0 / g^               go to first tab
+g$                    go to last tab
+gx0                   close all tabs to the left
+gx$                   close all tabs to the right
 b                     switch tabs via menu
-B                     switch tabs, open in new window
-yt                    duplicate current tab
+B                     switch tabs across all windows
+yt                    copy current page title
 <n>gt                 go to tab number n
 f                     show hints, open link in current tab
 F                     show hints, open link in new tab
@@ -788,15 +816,15 @@ F                     show hints, open link in new tab
 ;i                    show hints, open image in current tab
 gf                    view page source
 A                     bookmark current page
-ZZ                    close window with confirm
+ZZ                    quit Firefox, all windows
 /                     find on page
-n / N                 next/prev search match
+Ctrl+g / Ctrl+Shift+g next/prev search match
 o                     open URL - prompt, same tab
 O                     open URL - prompt, edit current URL
 w                     open URL in new window - prompt
 :                     command mode
 yy                    copy current page URL
-yc                    copy current page title
+yc                    copy canonical URL
 zi / zo               zoom in/out
 zz                    reset zoom
 Escape                exit insert/hint mode
@@ -843,6 +871,7 @@ sudo pacman -S jdk-openjdk
 Ai Agent
 paru -S opencode-bin
 opencode
+oc
 /help                 show help dialog
 /init                 create/update AGENTS.md for the project
 /connect              add a model provider + API key
@@ -992,12 +1021,10 @@ sudo pacman -Syu
 
 Low-level Exploit & Reverse
 Language: C / C++ / Assembly / Python / Rust
-sudo pacman -S --needed gdb nasm strace ltrace radare2 ghidra checksec afl++
+sudo pacman -S --needed strace ltrace radare2 ghidra checksec afl++
 git clone https://github.com/pwndbg/pwndbg ~/pwndbg && cd ~/pwndbg && ./setup.sh
 cd ~
-python -m venv ~/venv/sec
 source ~/venv/sec/bin/activate
-pip install pwntools ropper
 gdb ./binary
 r2 ./binary
 ghidra
