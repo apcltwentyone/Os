@@ -142,6 +142,7 @@ BIOS lost keys
 Restore factory Secure Boot keys
 
 Secure Boot
+Do this only after nvidia-smi works (section 2)
 sudo sbctl status
 sudo sbctl create-keys
 sudo sbctl sign -s -o /usr/lib/systemd/boot/efi/systemd-bootx64.efi.signed /usr/lib/systemd/boot/efi/systemd-bootx64.efi
@@ -171,6 +172,10 @@ Save and boot Arch
 
 sudo sbctl status
 bootctl status
+Check lockdown and NVIDIA after Secure Boot on
+cat /sys/kernel/security/lockdown
+Must show [none]. If it shows [integrity], unsigned DKMS modules (nvidia-open-dkms) will not load
+nvidia-smi
 
 4. Desktop
 Fonts
@@ -319,6 +324,44 @@ trust XX:XX:XX:XX:XX:XX
 connect XX:XX:XX:XX:XX:XX
 disconnect XX:XX:XX:XX:XX:XX
 
+Media keys & brightness (dwm)
+sudo pacman -S brightnessctl
+cd ~/dwm && nano config.h
+Add at the top of the file
+#include <X11/XF86keysym.h>
+Add before keys[]
+static const char *volup[]      = { "wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "5%+", NULL };
+static const char *voldown[]    = { "wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "5%-", NULL };
+static const char *volmute[]    = { "wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle", NULL };
+static const char *brightup[]   = { "brightnessctl", "set", "5%+", NULL };
+static const char *brightdown[] = { "brightnessctl", "set", "5%-", NULL };
+Add inside keys[]
+{ 0, XF86XK_AudioRaiseVolume,  spawn, {.v = volup } },
+{ 0, XF86XK_AudioLowerVolume,  spawn, {.v = voldown } },
+{ 0, XF86XK_AudioMute,         spawn, {.v = volmute } },
+{ 0, XF86XK_MonBrightnessUp,   spawn, {.v = brightup } },
+{ 0, XF86XK_MonBrightnessDown, spawn, {.v = brightdown } },
+sudo make clean install
+
+Status bar (volume, battery, time)
+mkdir -p ~/.local/bin
+cat > ~/.local/bin/dwm-status <<'EOF'
+#!/bin/sh
+while true; do
+  bat=$(cat /sys/class/power_supply/BAT0/capacity 2>/dev/null)
+  st=$(cat /sys/class/power_supply/BAT0/status 2>/dev/null)
+  vol=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ | awk '{v=$2*100; printf "%d%%", v; if ($3=="[MUTED]") printf " muted"}')
+  xsetroot -name " VOL $vol | BAT ${bat}% $st | $(date '+%a %d %b %H:%M') "
+  sleep 5
+done
+EOF
+chmod +x ~/.local/bin/dwm-status
+nano ~/.xinitrc
+Add above exec dwm
+~/.local/bin/dwm-status &
+Restart dwm: Alt+Shift+q then startx
+Final ~/.xinitrc is in section 9 Screen lock
+
 ffmpeg & v4l
 sudo pacman -S ffmpeg v4l-utils
 v4l2-ctl --list-devices
@@ -398,11 +441,13 @@ sudo systemctl enable --now tlp
 sudo systemctl mask systemd-rfkill.service systemd-rfkill.socket
 sudo tlp-stat -s
 sudo nano /etc/tlp.conf
-Uncomment
+Uncomment (names are for TLP 1.9+ power profiles)
 #CPU_SCALING_GOVERNOR_ON_PRF=performance
 #CPU_SCALING_GOVERNOR_ON_BAL=powersave
 #CPU_SCALING_GOVERNOR_ON_SAV=powersave
 sudo tlp start
+Check the values are applied
+sudo tlp-stat -c | grep -i governor
 
 Intel CPU
 sudo pacman -S thermald
@@ -483,13 +528,21 @@ sudo pacman -S apparmor
 sudo systemctl enable --now apparmor
 cat /sys/kernel/security/lsm
 sudo aa-status
+Profiles: see section 11 AppArmor profiles
 
 Screen lock
 sudo pacman -S slock xss-lock xorg-xset
 nano ~/.xinitrc
-Add above exec dwm
+Final ~/.xinitrc (replace all with; dunst and clipmenud are installed in section 11, remove those two lines until then)
+export LANG=en_US.UTF-8
+export LC_ALL=en_US.UTF-8
+setxkbmap -layout "us,th" -option "grp:caps_toggle" &
 xset s 300 5
 xss-lock -- slock &
+~/.local/bin/dwm-status &
+dunst &
+clipmenud &
+exec dwm
 sudo mkdir -p /etc/X11/xorg.conf.d
 sudo nano /etc/X11/xorg.conf.d/10-lock.conf
 Section "ServerFlags"
@@ -762,7 +815,209 @@ prefix :               enter command prompt
 prefix ?               list all keybindings
 prefix t               show clock
 
-11. Browser
+11. Daily extras
+Suspend & lid
+sudo mkdir -p /etc/systemd/logind.conf.d
+sudo tee /etc/systemd/logind.conf.d/lid.conf >/dev/null <<'EOF'
+[Login]
+HandleLidSwitch=suspend
+HandleLidSwitchExternalPower=suspend
+HandleLidSwitchDocked=ignore
+EOF
+reboot
+Test, screen must be locked on wake (xss-lock from section 9)
+systemctl suspend
+
+NVIDIA suspend / resume
+sudo systemctl enable nvidia-suspend.service nvidia-resume.service nvidia-hibernate.service
+reboot
+grep -i preserve /proc/driver/nvidia/params
+If PreserveVideoMemoryAllocations is not 1
+echo "options nvidia NVreg_PreserveVideoMemoryAllocations=1" | sudo tee /etc/modprobe.d/nvidia-power.conf
+reboot
+
+Hibernate (swap file inside LUKS)
+Power cable plugged in, test before relying on it. Needs lockdown [none] (section 3)
+free -h
+sudo mkswap -U clear --size 20G --file /swapfile
+Size must be at least RAM
+sudo swapon /swapfile
+echo '/swapfile none swap defaults,pri=1 0 0' | sudo tee -a /etc/fstab
+swapon --show
+zram keeps higher priority, the swap file is used for hibernation
+UUID=$(findmnt -no UUID /dev/mapper/cryptroot)
+OFFSET=$(sudo filefrag -v /swapfile | awk '$1=="0:" {print substr($4, 1, length($4)-2)}')
+echo "$UUID $OFFSET"
+sudo sed -i "s|\$| resume=UUID=$UUID resume_offset=$OFFSET|" /etc/kernel/cmdline
+cat /etc/kernel/cmdline
+sudo nano /etc/mkinitcpio.conf
+HOOKS=(base udev autodetect microcode modconf kms keyboard keymap consolefont block encrypt resume filesystems fsck)
+sudo mkinitcpio -P
+sudo sbctl sign-all
+sudo sbctl verify
+reboot
+systemctl hibernate
+If resume fails: boot, remove resume= and resume_offset= from /etc/kernel/cmdline, remove resume hook, mkinitcpio -P, sbctl sign-all
+After hibernate works: lid close = suspend, then hibernate after 60 min
+sudo sed -i 's/^HandleLidSwitch=.*/HandleLidSwitch=suspend-then-hibernate/' /etc/systemd/logind.conf.d/lid.conf
+sudo mkdir -p /etc/systemd/sleep.conf.d
+sudo tee /etc/systemd/sleep.conf.d/delay.conf >/dev/null <<'EOF'
+[Sleep]
+HibernateDelaySec=60min
+EOF
+reboot
+
+Notifications
+sudo pacman -S dunst libnotify
+mkdir -p ~/.config/dunst
+cat > ~/.config/dunst/dunstrc <<'EOF'
+[global]
+font = JetBrainsMono Nerd Font 10
+frame_width = 2
+frame_color = "#000000"
+
+[urgency_low]
+background = "#ffffff"
+foreground = "#000000"
+timeout = 5
+
+[urgency_normal]
+background = "#ffffff"
+foreground = "#000000"
+timeout = 8
+
+[urgency_critical]
+background = "#000000"
+foreground = "#ffffff"
+frame_color = "#000000"
+timeout = 0
+EOF
+dunst &
+notify-send "test" "hello"
+Already in final ~/.xinitrc (section 9): dunst &
+
+Clipboard history
+paru -S --needed clipmenu
+cd ~/dwm && nano config.h
+Add before keys[]
+static const char *clipcmd[] = { "clipmenu", NULL };
+Add inside keys[]
+{ MODKEY, XK_v, spawn, {.v = clipcmd } },
+sudo make clean install
+Already in final ~/.xinitrc (section 9): clipmenud &
+Alt+v                      open clipboard history in dmenu
+clipctl disable            stop recording (before copying passwords)
+clipctl enable             record again
+History lives in RAM under /run/user, cleared on reboot
+
+Auto backup (restic, daily)
+Repo from section 9 Passwords & Backup must already exist
+mkdir -p ~/.config/restic ~/.config/systemd/user ~/.local/bin
+nano ~/.config/restic/pass
+Same password used in restic init
+chmod 600 ~/.config/restic/pass
+lsblk -f
+sudo nano /etc/fstab
+UUID=BACKUP_DRIVE_UUID /mnt/backup ext4 noauto,nofail,user,x-systemd.automount,x-systemd.idle-timeout=60,x-systemd.device-timeout=1 0 2
+sudo systemctl daemon-reload
+cat > ~/.local/bin/restic-backup <<'EOF'
+#!/usr/bin/env bash
+set -uo pipefail
+ls /mnt/backup >/dev/null 2>&1
+mountpoint -q /mnt/backup || { echo "backup drive not mounted, skip"; exit 0; }
+export RESTIC_PASSWORD_FILE="$HOME/.config/restic/pass"
+R=/mnt/backup/repo
+if restic -r "$R" backup "$HOME" --exclude "$HOME/vms" --exclude "$HOME/.cache" \
+ && restic -r "$R" forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune \
+ && restic -r "$R" check --read-data-subset=5%; then
+  notify-send "Backup" "restic OK" || true
+else
+  notify-send -u critical "Backup FAILED" "run: journalctl --user -u restic-backup -e" || true
+  exit 1
+fi
+EOF
+chmod +x ~/.local/bin/restic-backup
+cat > ~/.config/systemd/user/restic-backup.service <<'EOF'
+[Unit]
+Description=Restic backup
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/restic-backup
+Nice=10
+IOSchedulingClass=idle
+EOF
+cat > ~/.config/systemd/user/restic-backup.timer <<'EOF'
+[Unit]
+Description=Daily restic backup
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=15min
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable --now restic-backup.timer
+systemctl --user list-timers
+systemctl --user start restic-backup.service
+journalctl --user -u restic-backup -e
+restic -r /mnt/backup/repo snapshots
+Drive not plugged in = skipped quietly, runs next time (Persistent=true)
+Restore test once a month
+restic -r /mnt/backup/repo restore latest --target ~/restore-test
+
+Pacman maintenance
+sudo pacman -S pacman-contrib reflector
+sudo systemctl enable --now paccache.timer
+sudo nano /etc/xdg/reflector/reflector.conf
+--save /etc/pacman.d/mirrorlist
+--protocol https
+--country Singapore,Japan,Thailand
+--latest 10
+--sort rate
+sudo systemctl enable --now reflector.timer
+sudo DIFFPROG="nvim -d" pacdiff
+Run pacdiff after big updates to merge .pacnew files
+
+AppArmor profiles
+sudo aa-status
+paru -S --needed apparmor.d-git
+sudo systemctl restart apparmor
+sudo aa-status
+Check what would be denied before enforcing
+sudo journalctl -k | grep -i apparmor
+Use the system for a few days, then enforce profiles one by one
+sudo aa-enforce /etc/apparmor.d/PROFILE
+If an app breaks
+sudo aa-complain /etc/apparmor.d/PROFILE
+Test Firefox, VMs (QEMU), nvidia, bwrap sandbox (sbx) after enabling
+
+12. Health check
+Run after install, after big updates, and before Secure Boot changes
+systemctl --failed
+journalctl -p 3 -xb
+sudo dmesg --level=err,warn
+bootctl status
+sudo sbctl status
+sudo sbctl verify
+cat /sys/kernel/security/lockdown
+dkms status
+nvidia-smi
+sudo aa-status
+sudo ufw status verbose
+sudo usbguard list-devices
+sudo tlp-stat -s
+timedatectl status
+swapon --show
+wpctl status
+systemctl --user list-timers
+restic -r /mnt/backup/repo snapshots
+arch-audit
+
+13. Browser
 sudo pacman -S --needed firefox
 paru -S --needed tridactyl-native
 
@@ -832,72 +1087,7 @@ gu                    go up one level in URL path
 gU                    go to root of current domain
 .                     repeat last command
 
-12. Ai Agent & Ollama
-Ai Agent
-paru -S opencode-bin
-opencode
-oc
-/help                 show help dialog
-/init                 create/update AGENTS.md for the project
-/connect              add a model provider + API key
-/models               open model picker
-/mcp                  list configured MCP servers
-/themes or /theme   switch theme
-/new or /clear      start new session
-/sessions or /resume or /continue   list/switch sessions
-/share                share current session public link
-/unshare              cancel sharing
-/export               export conversation to Markdown, open in $EDITOR
-/compact or /summarize   compact/summarize current session
-/details              toggle tool execution details
-/undo                 undo last message
-/redo                 redo
-/exit or /quit or /q  exit OpenCode
-ctrl+x h              show help
-ctrl+x n              new session
-ctrl+x c              compact session
-ctrl+x d              toggle tool details
-ctrl+x m              open model picker
-ctrl+x l              list/switch sessions
-ctrl+x s              share session
-ctrl+x t              list/switch themes
-ctrl+x x              export conversation
-ctrl+x q              quit
-ctrl+p                command palette - list all commands
-ctrl+c / ctrl+d        exit app
-escape                 interrupt current session
-ctrl+z                 suspend terminal
-opencode                      start TUI in current directory
-opencode /path/to/project     start TUI in a specific directory
-opencode -c / --continue      continue latest session
-opencode agent create         create custom agent
-opencode agent list           list agents
-opencode auth login           configure provider API key
-opencode stats                show token usage/cost
-opencode upgrade               update OpenCode
-opencode debug config          show resolved config
-opencode --help                CLI help
-
-Ollama
-sudo pacman -S ollama
-sudo pacman -S ollama-cuda
-sudo systemctl start ollama
-free -h
-ollama pull qwen3.5:9b
-ollama run qwen3.5:9b
-ollama list
-ollama ps
-ollama stop qwen3.5:9b
-ollama rm qwen3.5:9b
-sudo systemctl stop ollama
-/?                    show help
-/clear                clear chat context
-/show info            show model info
-/bye                  exit chat
-Ctrl+c                stop response
-Ctrl+d                exit chat
-
-13. Vm
+14. Vm
 QEMU
 sudo pacman -S qemu-full edk2-ovmf swtpm wget
 ls /dev/kvm
@@ -1030,7 +1220,7 @@ Keys
 Ctrl+Alt+G            release keyboard
 Ctrl+Alt+F            fullscreen
 
-14. Sec Tools & Languages
+15. Sec Tools & Languages
 BlackArch repo
 curl -O https://blackarch.org/strap.sh
 nvim strap.sh
@@ -1040,6 +1230,11 @@ echo "HASH_FROM_DOWNLOADS_PAGE  strap.sh" | sha1sum -c
 chmod +x strap.sh
 sudo ./strap.sh
 sudo pacman -Syu
+BlackArch care
+grep -n '^\[' /etc/pacman.conf
+[blackarch] must be below [core] [extra], so Arch packages win on conflicts
+Always full upgrade (pacman -Syu), never pacman -Sy alone, never --overwrite
+Read conflict messages, do not force. Install tools one group at a time with --needed
 
 Reconnaissance & OSINT
 Language: Python / Bash
@@ -1165,3 +1360,68 @@ p                     pause
 r                     resume
 c                     checkpoint stop
 q                     quit
+
+16. Ai Agent & Ollama
+Ai Agent
+paru -S opencode-bin
+opencode
+oc
+/help                 show help dialog
+/init                 create/update AGENTS.md for the project
+/connect              add a model provider + API key
+/models               open model picker
+/mcp                  list configured MCP servers
+/themes or /theme   switch theme
+/new or /clear      start new session
+/sessions or /resume or /continue   list/switch sessions
+/share                share current session public link
+/unshare              cancel sharing
+/export               export conversation to Markdown, open in $EDITOR
+/compact or /summarize   compact/summarize current session
+/details              toggle tool execution details
+/undo                 undo last message
+/redo                 redo
+/exit or /quit or /q  exit OpenCode
+ctrl+x h              show help
+ctrl+x n              new session
+ctrl+x c              compact session
+ctrl+x d              toggle tool details
+ctrl+x m              open model picker
+ctrl+x l              list/switch sessions
+ctrl+x s              share session
+ctrl+x t              list/switch themes
+ctrl+x x              export conversation
+ctrl+x q              quit
+ctrl+p                command palette - list all commands
+ctrl+c / ctrl+d        exit app
+escape                 interrupt current session
+ctrl+z                 suspend terminal
+opencode                      start TUI in current directory
+opencode /path/to/project     start TUI in a specific directory
+opencode -c / --continue      continue latest session
+opencode agent create         create custom agent
+opencode agent list           list agents
+opencode auth login           configure provider API key
+opencode stats                show token usage/cost
+opencode upgrade               update OpenCode
+opencode debug config          show resolved config
+opencode --help                CLI help
+
+Ollama
+sudo pacman -S ollama
+sudo pacman -S ollama-cuda
+sudo systemctl start ollama
+free -h
+ollama pull qwen3.5:9b
+ollama run qwen3.5:9b
+ollama list
+ollama ps
+ollama stop qwen3.5:9b
+ollama rm qwen3.5:9b
+sudo systemctl stop ollama
+/?                    show help
+/clear                clear chat context
+/show info            show model info
+/bye                  exit chat
+Ctrl+c                stop response
+Ctrl+d                exit chat
