@@ -832,42 +832,7 @@ gu                    go up one level in URL path
 gU                    go to root of current domain
 .                     repeat last command
 
-12. Programming Language
-C / C++
-sudo pacman -S gcc make gdb
-
-Python
-sudo pacman -S python python-pip
-python -m venv ~/venv/sec
-source ~/venv/sec/bin/activate
-pip install pwntools ropper
-
-Assembly
-sudo pacman -S nasm
-
-Rust
-sudo pacman -S rustup
-rustup default stable
-
-Go
-sudo pacman -S go
-
-JavaScript
-sudo pacman -S nodejs npm
-
-PHP
-sudo pacman -S php
-
-Ruby
-sudo pacman -S ruby
-
-Lua
-sudo pacman -S lua
-
-Java
-sudo pacman -S jdk-openjdk
-
-13. Ai Agent & Ollama
+12. Ai Agent & Ollama
 Ai Agent
 paru -S opencode-bin
 opencode
@@ -932,20 +897,24 @@ sudo systemctl stop ollama
 Ctrl+c                stop response
 Ctrl+d                exit chat
 
-14. Vm
+13. Vm
 QEMU
-sudo pacman -S qemu-full edk2-ovmf wget
+sudo pacman -S qemu-full edk2-ovmf swtpm wget
 ls /dev/kvm
 sudo usermod -aG kvm $USER
 reboot
 groups
 
 Folders
-mkdir -p ~/vms/{arch,gentoo,isos}
+mkdir -p ~/vms/{arch,gentoo,ubuntu,windows,isos}
 qemu-img create -f qcow2 -o lazy_refcounts=on ~/vms/arch/disk.qcow2 30G
 qemu-img create -f qcow2 -o lazy_refcounts=on ~/vms/gentoo/disk.qcow2 50G
+qemu-img create -f qcow2 -o lazy_refcounts=on ~/vms/ubuntu/disk.qcow2 40G
+qemu-img create -f qcow2 -o lazy_refcounts=on ~/vms/windows/disk.qcow2 64G
 cp /usr/share/edk2/x64/OVMF_VARS.4m.fd ~/vms/arch/
 cp /usr/share/edk2/x64/OVMF_VARS.4m.fd ~/vms/gentoo/
+cp /usr/share/edk2/x64/OVMF_VARS.4m.fd ~/vms/ubuntu/
+cp /usr/share/edk2/x64/OVMF_VARS.4m.fd ~/vms/windows/
 
 Arch ISO
 cd ~/vms/isos
@@ -963,6 +932,19 @@ wget "$B/$F.sha256"
 sha256sum -c --ignore-missing "$F.sha256"
 mv "$F" gentoo.iso
 
+Ubuntu ISO
+cd ~/vms/isos
+wget -c https://releases.ubuntu.com/26.04/ubuntu-26.04-desktop-amd64.iso
+wget https://releases.ubuntu.com/26.04/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+
+Windows ISO
+No direct link, download in a browser and save as ~/vms/isos/Win11.iso
+https://www.microsoft.com/software-download/windows11
+VirtIO drivers, so Windows can see the virtio disk/NIC
+cd ~/vms/isos
+wget -c https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/stable-virtio/virtio-win.iso
+
 run.sh
 cat > ~/vms/arch/run.sh <<'EOF'
 #!/bin/sh
@@ -977,7 +959,28 @@ exec qemu-system-x86_64 \
   "$@"
 EOF
 cp ~/vms/arch/run.sh ~/vms/gentoo/run.sh
-chmod +x ~/vms/{arch,gentoo}/run.sh
+cp ~/vms/arch/run.sh ~/vms/ubuntu/run.sh
+chmod +x ~/vms/{arch,gentoo,ubuntu}/run.sh
+
+run-win.sh
+cat > ~/vms/windows/run.sh <<'EOF'
+#!/bin/sh
+cd "$(dirname "$0")"
+mkdir -p ./tpm
+swtpm socket --tpmstate dir=./tpm --ctrl type=unixio,path=./tpm/swtpm-sock --tpm2 --daemon
+exec qemu-system-x86_64 \
+  -machine q35,accel=kvm -cpu host -smp "${CPU:-4}" -m "${MEM:-8G}" \
+  -drive if=pflash,format=raw,readonly=on,file=/usr/share/edk2/x64/OVMF_CODE.4m.fd \
+  -drive if=pflash,format=raw,file=OVMF_VARS.4m.fd \
+  -drive file=disk.qcow2,if=virtio,cache=writeback,discard=unmap,aio=threads \
+  -nic "${NIC:-user,model=virtio-net-pci}" \
+  -tpmdev emulator,id=tpm0,chardev=chrtpm \
+  -chardev socket,id=chrtpm,path=./tpm/swtpm-sock \
+  -device tpm-tis,tpmdev=tpm0 \
+  -device virtio-vga -display gtk \
+  "$@"
+EOF
+chmod +x ~/vms/windows/run.sh
 
 Arch
 cd ~/vms/arch
@@ -995,6 +998,25 @@ Disk /dev/vda
 Poweroff then boot from disk
 CPU=6 MEM=6G ./run.sh
 
+Ubuntu
+cd ~/vms/ubuntu
+./run.sh -cdrom ../isos/ubuntu-26.04-desktop-amd64.iso
+Disk /dev/vda
+Poweroff then boot from disk
+./run.sh
+
+Windows
+cd ~/vms/windows
+./run.sh -cdrom ../isos/Win11.iso -drive file=../isos/virtio-win.iso,media=cdrom
+Disk not shown: Load driver, browse virtio-win CD, viostor or vioscsi, your Windows version, amd64
+Blocked on TPM/Secure Boot check: Shift+F10, then
+reg add HKLM\SYSTEM\Setup\LabConfig /v BypassTPMCheck /t REG_DWORD /d 1 /f
+reg add HKLM\SYSTEM\Setup\LabConfig /v BypassSecureBootCheck /t REG_DWORD /d 1 /f
+reg add HKLM\SYSTEM\Setup\LabConfig /v BypassRAMCheck /t REG_DWORD /d 1 /f
+Finish install, shut down
+Poweroff then boot from disk
+./run.sh
+
 No network
 NIC=none ./run.sh
 
@@ -1008,7 +1030,7 @@ Keys
 Ctrl+Alt+G            release keyboard
 Ctrl+Alt+F            fullscreen
 
-15. Sec Tools & Red Team
+14. Sec Tools & Languages
 BlackArch repo
 curl -O https://blackarch.org/strap.sh
 nvim strap.sh
@@ -1019,22 +1041,53 @@ chmod +x strap.sh
 sudo ./strap.sh
 sudo pacman -Syu
 
-Low-level Exploit & Reverse
-Language: C / C++ / Assembly / Python / Rust
-sudo pacman -S --needed strace ltrace radare2 ghidra checksec afl++
+Reconnaissance & OSINT
+Language: Python / Bash
+sudo pacman -S --needed whois traceroute dnsenum theharvester
+pip install shodan
+whois example.com
+dnsenum example.com
+theHarvester -d example.com -b all
+shodan search "apache"
+
+Reverse Engineering
+Language: C / C++ / Assembly / Java
+sudo pacman -S --needed gcc make gdb nasm jdk-openjdk
+sudo pacman -S --needed strace ltrace radare2 ghidra cutter
 git clone https://github.com/pwndbg/pwndbg ~/pwndbg && cd ~/pwndbg && ./setup.sh
 cd ~
-source ~/venv/sec/bin/activate
-gdb ./binary
 r2 ./binary
+r2 -A ./binary
 ghidra
+cutter
+objdump -d ./binary
+strings ./binary
+strace ./binary
+ltrace ./binary
+
+Binary Exploitation / Pwn (Low-level Exploit)
+Language: Python / C / Assembly / Rust
+sudo pacman -S --needed rustup checksec afl++ patchelf qemu-user
+rustup default stable
+cargo install pwninit
+python -m venv ~/venv/sec
+source ~/venv/sec/bin/activate
+pip install pwntools ropper angr
 checksec --file=./binary
 ropper --file ./binary
+gem install one_gadget
+one_gadget ./libc.so.6
+pwninit
 python exploit.py
+gdb ./binary
+pwndbg> checksec
+pwndbg> rop
 afl-fuzz -i input_dir -o output_dir -- ./target @@
+qemu-x86_64 ./binary_other_arch
 
 Web & Bug Bounty
 Language: JavaScript / Python / PHP / SQL / Go
+sudo pacman -S --needed go nodejs npm php
 sudo pacman -S --needed burpsuite ffuf gobuster sqlmap subfinder nuclei amass sqlite
 go install github.com/projectdiscovery/httpx/cmd/httpx@latest
 CGO_ENABLED=1 go install github.com/projectdiscovery/katana/cmd/katana@latest
@@ -1052,8 +1105,8 @@ cat newlist.txt | anew masterlist.txt
 sqlmap -h
 
 Network & Pentest
-Language: Python / Bash
-sudo pacman -S --needed nmap wireshark-qt tcpdump openbsd-netcat socat metasploit
+Language: Python / Bash / Lua / Ruby
+sudo pacman -S --needed nmap wireshark-qt tcpdump openbsd-netcat socat metasploit lua
 sudo usermod -aG wireshark $USER
 reboot
 nmap <target>
@@ -1061,25 +1114,50 @@ sudo tcpdump -i wlan0
 wireshark
 msfconsole
 
+Wireless
+Language: C / Python / Bash
+sudo pacman -S --needed aircrack-ng reaver wifite bettercap kismet hcxtools
+sudo ip link set wlan0 down
+sudo iw dev wlan0 set type monitor
+sudo ip link set wlan0 up
+airodump-ng wlan0
+aircrack-ng -w wordlist.txt capture.cap
+wifite
+bettercap -iface wlan0
+hcxdumptool -i wlan0 -o capture.pcapng
+
 Red Team & Active Directory
-Language: PowerShell / C# / Python / Go / Bash
-sudo pacman -S --needed impacket netexec bloodhound
+Language: PowerShell / C# / Ruby / Python / Go / Bash
+sudo pacman -S --needed impacket netexec bloodhound dotnet-sdk
 paru -S powershell-bin
-sudo pacman -S dotnet-sdk
+gem install evil-winrm
 pwsh
 dotnet --version
 nxc --help
 bloodhound --help
+evil-winrm -i <target> -u user -p pass
 
-Password
+Password & Hash Cracking
 Language: Python / Bash
-sudo pacman -S --needed hashcat john hydra medusa seclists
+sudo pacman -S --needed hashcat john hydra medusa seclists crunch cewl
 hashcat -I
 hashcat -b -m 0
 hashcat --help
 john --help
 hydra -h
 medusa -h
+crunch 8 8 -t @@@@@@@@ -o wordlist.txt
+cewl https://example.com -w wordlist.txt
+
+Forensics & Malware Analysis
+Language: Python
+sudo pacman -S --needed binwalk foremost perl-image-exiftool yara sleuthkit
+pip install volatility3
+volatility3 -f memory.dmp windows.info
+binwalk firmware.bin
+foremost -i disk.img -o output/
+exiftool file.jpg
+yara rules.yar suspicious_file
 
 Hashcat Keys
 s                     show status
